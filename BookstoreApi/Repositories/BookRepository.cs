@@ -1,52 +1,60 @@
+using BookstoreApi.Context;
 using BookstoreApi.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace BookstoreApi.Repositories
 {
-    /// <summary>
-    /// TODO: Implementar el repositorio para gestionar libros en memoria.
-    /// Debe almacenar libros en una lista y generar IDs automáticamente.
-    /// </summary>
     public class BookRepository : IBookRepository
     {
-        // TODO: Agregar una lista privada para almacenar libros en memoria
-        // TODO: Agregar un contador para generar IDs únicos
-
-        public Task<IEnumerable<Book>> GetAllAsync()
+        private readonly BookstoreContext _context;
+ 
+        public BookRepository(BookstoreContext bookstoreContext)
         {
-            // TODO: Implementar - Retornar todos los libros
-            throw new NotImplementedException();
+            _context = bookstoreContext;
         }
 
-        public Task<Book?> GetByIdAsync(int id)
+        public async Task<IEnumerable<Book>> GetAllAsync()
         {
-            // TODO: Implementar - Buscar y retornar un libro por ID, o null si no existe
-            throw new NotImplementedException();
+            return await _context.Books.ToListAsync();
         }
 
-        public Task<Book> CreateAsync(Book book)
+        public async Task<Book?> GetByIdAsync(int id)
         {
-            // TODO: Implementar - Asignar ID al libro, agregarlo a la lista y retornarlo
-            throw new NotImplementedException();
+            var book = await _context.Books.FirstOrDefaultAsync(b => b.Id == id);
+
+            return book;
         }
 
-        public Task<Book?> UpdateAsync(int id, Book book)
+        public async Task<Book> CreateAsync(Book book)
         {
-            // TODO: Implementar - Buscar el libro, actualizar sus propiedades y retornarlo
-            // TODO: Retornar null si el libro no existe
-            throw new NotImplementedException();
+            _context.Books.Add(book);
+            await _context.SaveChangesAsync();
+            return book;
         }
 
-        public Task<bool> DeleteAsync(int id)
+        public async Task<Book?> UpdateAsync(int id, Book book)
         {
-            // TODO: Implementar - Eliminar el libro de la lista
-            // TODO: Retornar true si se eliminó, false si no existía
-            throw new NotImplementedException();
+            _context.Books.Update(book);
+            await _context.SaveChangesAsync();
+            return book;
         }
 
-        public Task<bool> ExistsAsync(int id)
+        public async Task<bool> DeleteAsync(int id)
         {
-            // TODO: Implementar - Verificar si existe un libro con ese ID
-            throw new NotImplementedException();
+            var book = await _context.Books.FirstOrDefaultAsync(b => b.Id == id);
+
+            if (book == null)
+                return false;
+
+            _context.Books.Remove(book);
+            await _context.SaveChangesAsync();
+
+            return true;
+        }
+
+        public async Task<bool> ExistsAsync(int id)
+        {
+            return await _context.Books.AnyAsync(b => b.Id == id);
         }
     }
 }

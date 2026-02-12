@@ -1,13 +1,24 @@
+using BookstoreApi.Context;
 using BookstoreApi.Repositories;
+using BookstoreApi.Services;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container
 builder.Services.AddControllers();
 
-// Register repositories as singletons to maintain in-memory data
-builder.Services.AddSingleton<IBookRepository, BookRepository>();
-builder.Services.AddSingleton<ILibraryRepository, LibraryRepository>();
+// Register DbContext (Scoped by default)
+builder.Services.AddDbContext<BookstoreContext>(options =>
+    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection") 
+        ?? "Data Source=bookstore.db"));
+
+// Register repositories and services as scoped
+builder.Services.AddScoped<IBookRepository, BookRepository>();
+builder.Services.AddScoped<ILibraryRepository, LibraryRepository>();
+builder.Services.AddScoped<IBookService, BookService>();
+builder.Services.AddScoped<ILibraryService, LibraryService>();
+
 
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
 builder.Services.AddEndpointsApiExplorer();

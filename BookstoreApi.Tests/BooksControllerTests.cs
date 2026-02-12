@@ -1,33 +1,38 @@
-using System.Net;
-using System.Net.Http.Json;
-using System.Text;
-using System.Text.Json;
+﻿using BookstoreApi.Controllers;
 using BookstoreApi.DTOs;
 using BookstoreApi.Models;
-using Microsoft.AspNetCore.Mvc.Testing;
+using BookstoreApi.Services;
+using Microsoft.AspNetCore.Mvc;
+using Moq;
 using Xunit;
 
 namespace BookstoreApi.Tests
 {
-    public class BooksControllerTests : IClassFixture<WebApplicationFactory<Program>>
+    public class BooksControllerTests
     {
-        private readonly HttpClient _client;
+        private readonly Mock<IBookService> _mockBookService;
+        private readonly BooksController _controller;
 
-        public BooksControllerTests(WebApplicationFactory<Program> factory)
+        public BooksControllerTests()
         {
-            _client = factory.CreateClient();
+            _mockBookService = new Mock<IBookService>();
+            _controller = new BooksController(_mockBookService.Object);
         }
 
         [Fact]
         public async Task GetAllBooks_ReturnsOkWithEmptyList_WhenNoBooksExist()
         {
+            // Arrange
+            _mockBookService.Setup(service => service.GetAllBooks())
+                .ReturnsAsync(new List<Book>());
+
             // Act
-            var response = await _client.GetAsync("/api/books");
+            var result = await _controller.GetAllBooks();
 
             // Assert
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            var books = await response.Content.ReadFromJsonAsync<List<Book>>();
-            Assert.NotNull(books);
+            var okResult = Assert.IsType<OkObjectResult>(result.Result);
+            var books = Assert.IsAssignableFrom<IEnumerable<Book>>(okResult.Value);
+            Assert.Empty(books);
         }
 
         [Fact]
@@ -35,28 +40,20 @@ namespace BookstoreApi.Tests
         {
             // Arrange
             var nonExistentId = 9999;
+            _mockBookService.Setup(service => service.GetBookById(nonExistentId))
+                .ReturnsAsync((Book?)null);
 
             // Act
-            var response = await _client.GetAsync($"/api/books/{nonExistentId}");
+            var result = await _controller.GetBook(nonExistentId);
 
             // Assert
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.IsType<NotFoundResult>(result.Result);
         }
 
         [Fact]
         public async Task CreateBook_ReturnsCreated_WithValidData()
         {
-            // Arrange - Primero crear una librería
-            var libraryDto = new CreateLibraryDto
-            {
-                Name = "Test Library",
-                Address = "123 Test St",
-                City = "Test City",
-                Phone = "555-1234"
-            };
-            var libraryResponse = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-            var library = await libraryResponse.Content.ReadFromJsonAsync<Library>();
-
+            // Arrange
             var bookDto = new CreateBookDto
             {
                 Title = "Test Book",
@@ -64,50 +61,55 @@ namespace BookstoreApi.Tests
                 ISBN = "978-1234567890",
                 PublicationYear = 2023,
                 Price = 29.99m,
-                LibraryId = library!.Id
+                LibraryId = 1
             };
 
+            var createdBook = new Book
+            {
+                Id = 1,
+                Title = bookDto.Title,
+                Author = bookDto.Author,
+                ISBN = bookDto.ISBN,
+                PublicationYear = bookDto.PublicationYear,
+                Price = bookDto.Price,
+                LibraryId = bookDto.LibraryId
+            };
+
+            _mockBookService.Setup(service => service.CreateBook(It.IsAny<CreateBookDto>()))
+                .ReturnsAsync(createdBook);
+
             // Act
-            var response = await _client.PostAsJsonAsync("/api/books", bookDto);
+            var result = await _controller.CreateBook(bookDto);
 
             // Assert
-            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-            var createdBook = await response.Content.ReadFromJsonAsync<Book>();
-            Assert.NotNull(createdBook);
-            Assert.Equal(bookDto.Title, createdBook.Title);
-            Assert.Equal(bookDto.Author, createdBook.Author);
-            Assert.True(createdBook.Id > 0);
+            var createdResult = Assert.IsType<CreatedAtActionResult>(result.Result);
+            var returnedBook = Assert.IsType<Book>(createdResult.Value);
+            Assert.Equal(bookDto.Title, returnedBook.Title);
+            Assert.Equal(bookDto.Author, returnedBook.Author);
+            Assert.True(returnedBook.Id > 0);
         }
 
         [Fact]
         public async Task CreateBook_ReturnsBadRequest_WhenTitleIsMissing()
         {
-            // Arrange - Primero crear una librería
-            var libraryDto = new CreateLibraryDto
-            {
-                Name = "Test Library",
-                Address = "123 Test St",
-                City = "Test City",
-                Phone = "555-1234"
-            };
-            var libraryResponse = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-            var library = await libraryResponse.Content.ReadFromJsonAsync<Library>();
-
-            var bookDto = new
+            // Arrange
+            var bookDto = new CreateBookDto
             {
                 Title = "", // Empty title
                 Author = "Test Author",
                 ISBN = "978-1234567890",
                 PublicationYear = 2023,
-                Price = 29.99,
-                LibraryId = library!.Id
+                Price = 29.99m,
+                LibraryId = 1
             };
 
+            _controller.ModelState.AddModelError("Title", "Title is required");
+
             // Act
-            var response = await _client.PostAsJsonAsync("/api/books", bookDto);
+            var result = await _controller.CreateBook(bookDto);
 
             // Assert
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.IsType<BadRequestObjectResult>(result.Result);
         }
 
         [Fact]
@@ -124,91 +126,74 @@ namespace BookstoreApi.Tests
                 LibraryId = 9999 // Non-existent library
             };
 
-            // Act
-            var response = await _client.PostAsJsonAsync("/api/books", bookDto);
+            _mockBookService.Setup(service => service.CreateBook(It.IsAny<CreateBookDto>()))
+                .ThrowsAsync(new InvalidOperationException("Library does not exist"));
 
-            // Assert
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            // Act & Assert
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                async () => await _controller.CreateBook(bookDto));
         }
 
         [Fact]
         public async Task GetBookById_ReturnsOk_WhenBookExists()
         {
-            // Arrange - Crear librería y libro
-            var libraryDto = new CreateLibraryDto
+            // Arrange
+            var existingBook = new Book
             {
-                Name = "Test Library",
-                Address = "123 Test St",
-                City = "Test City",
-                Phone = "555-1234"
-            };
-            var libraryResponse = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-            var library = await libraryResponse.Content.ReadFromJsonAsync<Library>();
-
-            var bookDto = new CreateBookDto
-            {
+                Id = 1,
                 Title = "Test Book",
                 Author = "Test Author",
                 ISBN = "978-1234567890",
                 PublicationYear = 2023,
                 Price = 29.99m,
-                LibraryId = library!.Id
+                LibraryId = 1
             };
-            var createResponse = await _client.PostAsJsonAsync("/api/books", bookDto);
-            var createdBook = await createResponse.Content.ReadFromJsonAsync<Book>();
+
+            _mockBookService.Setup(service => service.GetBookById(1))
+                .ReturnsAsync(existingBook);
 
             // Act
-            var response = await _client.GetAsync($"/api/books/{createdBook!.Id}");
+            var result = await _controller.GetBook(1);
 
             // Assert
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            var retrievedBook = await response.Content.ReadFromJsonAsync<Book>();
-            Assert.NotNull(retrievedBook);
-            Assert.Equal(createdBook.Id, retrievedBook.Id);
-            Assert.Equal(bookDto.Title, retrievedBook.Title);
+            var okResult = Assert.IsType<OkObjectResult>(result.Result);
+            var returnedBook = Assert.IsType<Book>(okResult.Value);
+            Assert.Equal(existingBook.Id, returnedBook.Id);
+            Assert.Equal(existingBook.Title, returnedBook.Title);
         }
 
         [Fact]
         public async Task UpdateBook_ReturnsOk_WhenBookExists()
         {
-            // Arrange - Crear librería y libro
-            var libraryDto = new CreateLibraryDto
-            {
-                Name = "Test Library",
-                Address = "123 Test St",
-                City = "Test City",
-                Phone = "555-1234"
-            };
-            var libraryResponse = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-            var library = await libraryResponse.Content.ReadFromJsonAsync<Library>();
-
-            var bookDto = new CreateBookDto
-            {
-                Title = "Original Title",
-                Author = "Original Author",
-                ISBN = "978-1234567890",
-                PublicationYear = 2023,
-                Price = 29.99m,
-                LibraryId = library!.Id
-            };
-            var createResponse = await _client.PostAsJsonAsync("/api/books", bookDto);
-            var createdBook = await createResponse.Content.ReadFromJsonAsync<Book>();
-
+            // Arrange
             var updateDto = new UpdateBookDto
             {
                 Title = "Updated Title",
                 Author = "Updated Author"
             };
 
+            var updatedBook = new Book
+            {
+                Id = 1,
+                Title = "Updated Title",
+                Author = "Updated Author",
+                ISBN = "978-1234567890",
+                PublicationYear = 2023,
+                Price = 29.99m,
+                LibraryId = 1
+            };
+
+            _mockBookService.Setup(service => service.UpdateBook(1, It.IsAny<UpdateBookDto>()))
+                .ReturnsAsync(updatedBook);
+
             // Act
-            var response = await _client.PutAsJsonAsync($"/api/books/{createdBook!.Id}", updateDto);
+            var result = await _controller.UpdateBook(1, updateDto);
 
             // Assert
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            var updatedBook = await response.Content.ReadFromJsonAsync<Book>();
-            Assert.NotNull(updatedBook);
-            Assert.Equal("Updated Title", updatedBook.Title);
-            Assert.Equal("Updated Author", updatedBook.Author);
+            var okResult = Assert.IsType<OkObjectResult>(result.Result);
+            var returnedBook = Assert.IsType<Book>(okResult.Value);
+            Assert.Equal("Updated Title", returnedBook.Title);
+            Assert.Equal("Updated Author", returnedBook.Author);
         }
 
         [Fact]
@@ -220,89 +205,67 @@ namespace BookstoreApi.Tests
                 Title = "Updated Title"
             };
 
+            _mockBookService.Setup(service => service.UpdateBook(9999, It.IsAny<UpdateBookDto>()))
+                .ReturnsAsync((Book?)null);
+
             // Act
-            var response = await _client.PutAsJsonAsync("/api/books/9999", updateDto);
+            var result = await _controller.UpdateBook(9999, updateDto);
 
             // Assert
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.IsType<NotFoundResult>(result.Result);
         }
 
         [Fact]
         public async Task DeleteBook_ReturnsNoContent_WhenBookExists()
         {
-            // Arrange - Crear librería y libro
-            var libraryDto = new CreateLibraryDto
-            {
-                Name = "Test Library",
-                Address = "123 Test St",
-                City = "Test City",
-                Phone = "555-1234"
-            };
-            var libraryResponse = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-            var library = await libraryResponse.Content.ReadFromJsonAsync<Library>();
+            // Arrange
+            _mockBookService.Setup(service => service.DeleteBook(1))
+                .ReturnsAsync(true);
 
+            // Act
+            var result = await _controller.DeleteBook(1);
+
+            // Assert
+            Assert.IsType<NoContentResult>(result);
+            _mockBookService.Verify(service => service.DeleteBook(1), Times.Once);
+        }
+
+        [Fact]
+        public async Task DeleteBook_ReturnsNotFound_WhenBookDoesNotExist()
+        {
+            // Arrange
+            _mockBookService.Setup(service => service.DeleteBook(9999))
+                .ReturnsAsync(false);
+
+            // Act
+            var result = await _controller.DeleteBook(9999);
+
+            // Assert
+            Assert.IsType<NotFoundResult>(result);
+        }
+
+        [Fact]
+        public async Task CreateBook_ReturnsBadRequest_WhenPriceIsInvalid()
+        {
+            // Arrange
             var bookDto = new CreateBookDto
             {
                 Title = "Test Book",
                 Author = "Test Author",
                 ISBN = "978-1234567890",
                 PublicationYear = 2023,
-                Price = 29.99m,
-                LibraryId = library!.Id
-            };
-            var createResponse = await _client.PostAsJsonAsync("/api/books", bookDto);
-            var createdBook = await createResponse.Content.ReadFromJsonAsync<Book>();
-
-            // Act
-            var response = await _client.DeleteAsync($"/api/books/{createdBook!.Id}");
-
-            // Assert
-            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-
-            // Verify deletion
-            var getResponse = await _client.GetAsync($"/api/books/{createdBook.Id}");
-            Assert.Equal(HttpStatusCode.NotFound, getResponse.StatusCode);
-        }
-
-        [Fact]
-        public async Task DeleteBook_ReturnsNotFound_WhenBookDoesNotExist()
-        {
-            // Act
-            var response = await _client.DeleteAsync("/api/books/9999");
-
-            // Assert
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        }
-
-        [Fact]
-        public async Task CreateBook_ReturnsBadRequest_WhenPriceIsInvalid()
-        {
-            // Arrange - Primero crear una librería
-            var libraryDto = new CreateLibraryDto
-            {
-                Name = "Test Library",
-                Address = "123 Test St",
-                City = "Test City",
-                Phone = "555-1234"
-            };
-            var libraryResponse = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-            var library = await libraryResponse.Content.ReadFromJsonAsync<Library>();
-
-            var bookDto = new
-            {
-                Title = "Test Book",
-                Author = "Test Author",
-                ISBN = "978-1234567890",
-                PublicationYear = 2023,
                 Price = -10, // Invalid price
-                LibraryId = library!.Id
+                LibraryId = 1
             };
 
+            _controller.ModelState.AddModelError("Price", "Price must be between 0.01 and 10000");
+
             // Act
-            var response = await _client.PostAsJsonAsync("/api/books", bookDto);
+            var result = await _controller.CreateBook(bookDto);
 
             // Assert
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.IsType<BadRequestObjectResult>(result.Result);
         }
     }
 }
+

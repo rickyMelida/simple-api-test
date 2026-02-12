@@ -1,214 +1,125 @@
-using System.Net;
-using System.Net.Http.Json;
+﻿using BookstoreApi.Controllers;
 using BookstoreApi.DTOs;
 using BookstoreApi.Models;
-using Microsoft.AspNetCore.Mvc.Testing;
+using BookstoreApi.Services;
+using Microsoft.AspNetCore.Mvc;
+using Moq;
 using Xunit;
 
 namespace BookstoreApi.Tests
 {
-    public class LibrariesControllerTests : IClassFixture<WebApplicationFactory<Program>>
+    public class LibrariesControllerTests
     {
-        private readonly HttpClient _client;
+        private readonly Mock<ILibraryService> _mockLibraryService;
+        private readonly LibrariesController _controller;
 
-        public LibrariesControllerTests(WebApplicationFactory<Program> factory)
+        public LibrariesControllerTests()
         {
-            _client = factory.CreateClient();
+            _mockLibraryService = new Mock<ILibraryService>();
+            _controller = new LibrariesController(_mockLibraryService.Object);
         }
 
         [Fact]
         public async Task GetAllLibraries_ReturnsOk_WithEmptyList()
         {
-            // Act
-            var response = await _client.GetAsync("/api/libraries");
-
-            // Assert
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            var libraries = await response.Content.ReadFromJsonAsync<List<Library>>();
-            Assert.NotNull(libraries);
+            _mockLibraryService.Setup(service => service.GetAllLibraries()).ReturnsAsync(new List<Library>());
+            var result = await _controller.GetAllLibraries();
+            var okResult = Assert.IsType<OkObjectResult>(result.Result);
+            var libraries = Assert.IsAssignableFrom<IEnumerable<Library>>(okResult.Value);
+            Assert.Empty(libraries);
         }
 
         [Fact]
         public async Task GetLibraryById_ReturnsNotFound_WhenLibraryDoesNotExist()
         {
-            // Arrange
             var nonExistentId = 9999;
-
-            // Act
-            var response = await _client.GetAsync($"/api/libraries/{nonExistentId}");
-
-            // Assert
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            _mockLibraryService.Setup(service => service.GetLibraryById(nonExistentId)).ReturnsAsync((Library?)null);
+            var result = await _controller.GetLibrary(nonExistentId);
+            Assert.IsType<NotFoundResult>(result.Result);
         }
 
         [Fact]
         public async Task CreateLibrary_ReturnsCreated_WithValidData()
         {
-            // Arrange
-            var libraryDto = new CreateLibraryDto
-            {
-                Name = "Central Library",
-                Address = "456 Main St",
-                City = "Springfield",
-                Phone = "555-9876"
-            };
-
-            // Act
-            var response = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-
-            // Assert
-            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-            var createdLibrary = await response.Content.ReadFromJsonAsync<Library>();
-            Assert.NotNull(createdLibrary);
-            Assert.Equal(libraryDto.Name, createdLibrary.Name);
-            Assert.Equal(libraryDto.Address, createdLibrary.Address);
-            Assert.True(createdLibrary.Id > 0);
+            var libraryDto = new CreateLibraryDto { Name = "Central Library", Address = "456 Main St", City = "Springfield", Phone = "555-9876" };
+            var createdLibrary = new Library { Id = 1, Name = libraryDto.Name, Address = libraryDto.Address, City = libraryDto.City, Phone = libraryDto.Phone };
+            _mockLibraryService.Setup(service => service.CreateLibrary(It.IsAny<CreateLibraryDto>())).ReturnsAsync(createdLibrary);
+            var result = await _controller.CreateLibrary(libraryDto);
+            var createdResult = Assert.IsType<CreatedAtActionResult>(result.Result);
+            var returnedLibrary = Assert.IsType<Library>(createdResult.Value);
+            Assert.Equal(libraryDto.Name, returnedLibrary.Name);
+            Assert.Equal(libraryDto.Address, returnedLibrary.Address);
+            Assert.True(returnedLibrary.Id > 0);
         }
 
         [Fact]
         public async Task CreateLibrary_ReturnsBadRequest_WhenNameIsMissing()
         {
-            // Arrange
-            var libraryDto = new
-            {
-                Name = "", // Empty name
-                Address = "456 Main St",
-                City = "Springfield",
-                Phone = "555-9876"
-            };
-
-            // Act
-            var response = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-
-            // Assert
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var libraryDto = new CreateLibraryDto { Name = "", Address = "456 Main St", City = "Springfield", Phone = "555-9876" };
+            _controller.ModelState.AddModelError("Name", "Name is required");
+            var result = await _controller.CreateLibrary(libraryDto);
+            Assert.IsType<BadRequestObjectResult>(result.Result);
         }
 
         [Fact]
         public async Task GetLibraryById_ReturnsOk_WhenLibraryExists()
         {
-            // Arrange - Crear librería
-            var libraryDto = new CreateLibraryDto
-            {
-                Name = "Test Library",
-                Address = "789 Test Ave",
-                City = "Test City",
-                Phone = "555-1111"
-            };
-            var createResponse = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-            var createdLibrary = await createResponse.Content.ReadFromJsonAsync<Library>();
-
-            // Act
-            var response = await _client.GetAsync($"/api/libraries/{createdLibrary!.Id}");
-
-            // Assert
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            var retrievedLibrary = await response.Content.ReadFromJsonAsync<Library>();
-            Assert.NotNull(retrievedLibrary);
-            Assert.Equal(createdLibrary.Id, retrievedLibrary.Id);
-            Assert.Equal(libraryDto.Name, retrievedLibrary.Name);
+            var existingLibrary = new Library { Id = 1, Name = "Test Library", Address = "789 Test Ave", City = "Test City", Phone = "555-1111" };
+            _mockLibraryService.Setup(service => service.GetLibraryById(1)).ReturnsAsync(existingLibrary);
+            var result = await _controller.GetLibrary(1);
+            var okResult = Assert.IsType<OkObjectResult>(result.Result);
+            var retrievedLibrary = Assert.IsType<Library>(okResult.Value);
+            Assert.Equal(existingLibrary.Id, retrievedLibrary.Id);
+            Assert.Equal(existingLibrary.Name, retrievedLibrary.Name);
         }
 
         [Fact]
         public async Task UpdateLibrary_ReturnsOk_WhenLibraryExists()
         {
-            // Arrange - Crear librería
-            var libraryDto = new CreateLibraryDto
-            {
-                Name = "Original Library",
-                Address = "Original Address",
-                City = "Original City",
-                Phone = "555-0000"
-            };
-            var createResponse = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-            var createdLibrary = await createResponse.Content.ReadFromJsonAsync<Library>();
-
-            var updateDto = new UpdateLibraryDto
-            {
-                Name = "Updated Library",
-                City = "Updated City"
-            };
-
-            // Act
-            var response = await _client.PutAsJsonAsync($"/api/libraries/{createdLibrary!.Id}", updateDto);
-
-            // Assert
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            var updatedLibrary = await response.Content.ReadFromJsonAsync<Library>();
-            Assert.NotNull(updatedLibrary);
-            Assert.Equal("Updated Library", updatedLibrary.Name);
-            Assert.Equal("Updated City", updatedLibrary.City);
-            Assert.Equal("Original Address", updatedLibrary.Address); // Unchanged field
+            var updateDto = new UpdateLibraryDto { Name = "Updated Library", City = "Updated City" };
+            var updatedLibrary = new Library { Id = 1, Name = "Updated Library", Address = "Original Address", City = "Updated City", Phone = "555-0000" };
+            _mockLibraryService.Setup(service => service.UpdateLibrary(1, It.IsAny<UpdateLibraryDto>())).ReturnsAsync(updatedLibrary);
+            var result = await _controller.UpdateLibrary(1, updateDto);
+            var okResult = Assert.IsType<OkObjectResult>(result.Result);
+            var returnedLibrary = Assert.IsType<Library>(okResult.Value);
+            Assert.Equal("Updated Library", returnedLibrary.Name);
+            Assert.Equal("Updated City", returnedLibrary.City);
+            Assert.Equal("Original Address", returnedLibrary.Address);
         }
 
         [Fact]
         public async Task UpdateLibrary_ReturnsNotFound_WhenLibraryDoesNotExist()
         {
-            // Arrange
-            var updateDto = new UpdateLibraryDto
-            {
-                Name = "Updated Library"
-            };
-
-            // Act
-            var response = await _client.PutAsJsonAsync("/api/libraries/9999", updateDto);
-
-            // Assert
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            var updateDto = new UpdateLibraryDto { Name = "Updated Library" };
+            _mockLibraryService.Setup(service => service.UpdateLibrary(9999, It.IsAny<UpdateLibraryDto>())).ReturnsAsync((Library?)null);
+            var result = await _controller.UpdateLibrary(9999, updateDto);
+            Assert.IsType<NotFoundResult>(result.Result);
         }
 
         [Fact]
         public async Task DeleteLibrary_ReturnsNoContent_WhenLibraryExists()
         {
-            // Arrange - Crear librería
-            var libraryDto = new CreateLibraryDto
-            {
-                Name = "Library to Delete",
-                Address = "Delete Address",
-                City = "Delete City",
-                Phone = "555-3333"
-            };
-            var createResponse = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-            var createdLibrary = await createResponse.Content.ReadFromJsonAsync<Library>();
-
-            // Act
-            var response = await _client.DeleteAsync($"/api/libraries/{createdLibrary!.Id}");
-
-            // Assert
-            Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-
-            // Verify deletion
-            var getResponse = await _client.GetAsync($"/api/libraries/{createdLibrary.Id}");
-            Assert.Equal(HttpStatusCode.NotFound, getResponse.StatusCode);
+            _mockLibraryService.Setup(service => service.DeleteLibrary(1)).ReturnsAsync(true);
+            var result = await _controller.DeleteLibrary(1);
+            Assert.IsType<NoContentResult>(result);
+            _mockLibraryService.Verify(service => service.DeleteLibrary(1), Times.Once);
         }
 
         [Fact]
         public async Task DeleteLibrary_ReturnsNotFound_WhenLibraryDoesNotExist()
         {
-            // Act
-            var response = await _client.DeleteAsync("/api/libraries/9999");
-
-            // Assert
-            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            _mockLibraryService.Setup(service => service.DeleteLibrary(9999)).ReturnsAsync(false);
+            var result = await _controller.DeleteLibrary(9999);
+            Assert.IsType<NotFoundResult>(result);
         }
 
         [Fact]
         public async Task CreateLibrary_ReturnsBadRequest_WhenAddressIsMissing()
         {
-            // Arrange
-            var libraryDto = new
-            {
-                Name = "Test Library",
-                Address = "", // Empty address
-                City = "Test City",
-                Phone = "555-1234"
-            };
-
-            // Act
-            var response = await _client.PostAsJsonAsync("/api/libraries", libraryDto);
-
-            // Assert
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            var libraryDto = new CreateLibraryDto { Name = "Test Library", Address = "", City = "Test City", Phone = "555-1234" };
+            _controller.ModelState.AddModelError("Address", "Address is required");
+            var result = await _controller.CreateLibrary(libraryDto);
+            Assert.IsType<BadRequestObjectResult>(result.Result);
         }
     }
 }

@@ -1,52 +1,58 @@
+using BookstoreApi.Context;
 using BookstoreApi.Models;
+using Microsoft.EntityFrameworkCore;
 
 namespace BookstoreApi.Repositories
 {
-    /// <summary>
-    /// TODO: Implementar el repositorio para gestionar librerías en memoria.
-    /// Debe almacenar librerías en una lista y generar IDs automáticamente.
-    /// </summary>
     public class LibraryRepository : ILibraryRepository
     {
-        // TODO: Agregar una lista privada para almacenar librerías en memoria
-        // TODO: Agregar un contador para generar IDs únicos
+        private readonly BookstoreContext _context;
 
-        public Task<IEnumerable<Library>> GetAllAsync()
+        public LibraryRepository(BookstoreContext bookstoreContext)
         {
-            // TODO: Implementar - Retornar todas las librerías
-            throw new NotImplementedException();
+            _context = bookstoreContext;
+        }
+        
+        public async Task<IEnumerable<Library>> GetAllAsync()
+        {
+            return await _context.Libraries.ToListAsync();
         }
 
-        public Task<Library?> GetByIdAsync(int id)
+        public async Task<Library?> GetByIdAsync(int id)
         {
-            // TODO: Implementar - Buscar y retornar una librería por ID, o null si no existe
-            throw new NotImplementedException();
+            return await _context.Libraries.FirstOrDefaultAsync(l => l.Id == id);
         }
 
-        public Task<Library> CreateAsync(Library library)
+        public async Task<Library> CreateAsync(Library library)
         {
-            // TODO: Implementar - Asignar ID a la librería, agregarla a la lista y retornarla
-            throw new NotImplementedException();
+            _context.Libraries.Add(library);
+            await _context.SaveChangesAsync();
+            return library;
         }
 
-        public Task<Library?> UpdateAsync(int id, Library library)
+        public async Task<Library?> UpdateAsync(int id, Library library)
         {
-            // TODO: Implementar - Buscar la librería, actualizar sus propiedades y retornarla
-            // TODO: Retornar null si la librería no existe
-            throw new NotImplementedException();
+            _context.Libraries.Update(library);
+            await _context.SaveChangesAsync();
+            return library;
         }
 
-        public Task<bool> DeleteAsync(int id)
+        public async Task<bool> DeleteAsync(int id)
         {
-            // TODO: Implementar - Eliminar la librería de la lista
-            // TODO: Retornar true si se eliminó, false si no existía
-            throw new NotImplementedException();
+            var library = await _context.Libraries.FirstOrDefaultAsync(l => l.Id == id);
+
+            if (library == null)
+                return false;
+
+            _context.Libraries.Remove(library);
+            await _context.SaveChangesAsync();
+
+            return true;
         }
 
-        public Task<bool> ExistsAsync(int id)
+        public async Task<bool> ExistsAsync(int id)
         {
-            // TODO: Implementar - Verificar si existe una librería con ese ID
-            throw new NotImplementedException();
+            return await _context.Libraries.AnyAsync(l => l.Id == id);
         }
     }
 }
